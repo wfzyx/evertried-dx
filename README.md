@@ -99,6 +99,13 @@ helper uses still exists in the stripped assemblies, and always patches a fresh 
   stayed on the tile it was dashing to, and attacking that tile froze the run; its tiles are freed first.
   Ballista and ice projectiles with a non-cardinal direction threw on an array index of -1; alignment is skipped.
   `DxPad` no longer creates an empty `InputHandler` at boot (1000 exceptions during the splash).
+- **Mastery progress is never lost** (`DxSave`) - the game keeps mastery xp in memory and writes it only when the
+  scene changes, once per scene: any later save in that scene is "Blocked repeating save", and the next scene
+  reloads everything from PlayerPrefs. The Disable Focus Timer row used to run a full save mid-run, so every cast
+  after touching it was dropped at the next game over; it now writes only `GameData`. Every floor start also
+  writes `PlayerProfile` straight to PlayerPrefs, so a frozen or killed game loses at most the current floor.
+  Test: create `/tmp/evertried-dx-xp`; each floor start adds 1 Bomb xp, which must show in `prefs` at once and
+  survive game over, the main menu and `kill -9`.
 - **New skill slot cue** - the Windows build animates a freshly gained slot with a new outline shader/material
   that the Linux data lacks; `DxSlot` blinks the slot's outline instead.
 - **Glyph set is only glyphs** - `InputHandler.PromptSwitchInversion` (which swapped A/B and X/Y for the Switch

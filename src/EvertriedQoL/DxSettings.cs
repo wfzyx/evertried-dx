@@ -118,11 +118,9 @@ namespace EvertriedQoL
         private static void OnSelected(int index)
         {
             DxFocus.Disabled = index == 1;
-            SaveHandler handler = AutomatedSingleton<SaveHandler>.Instance;
-            if (handler != null)
-            {
-                handler.SaveObjects(false);
-            }
+            // Only GameData: a full SaveObjects here made the scene's SaveHandler block its exit save, which dropped
+            // all mastery progress gained afterwards (see DxSave).
+            DxSave.Persist(GameData.Instance, "Disable Focus Timer");
             Debug.Log("[EvertriedQoL] Disable Focus Timer: " + DxFocus.Disabled);
         }
 

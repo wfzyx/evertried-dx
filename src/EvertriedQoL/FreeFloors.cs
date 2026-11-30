@@ -83,6 +83,7 @@ namespace EvertriedQoL
         // LevelManager.StartLevel() epilogue: the floor is set up but the player has not acted yet.
         public static void OnAfterLevelStart(LevelManager level)
         {
+            DxSave.Checkpoint();
             currentFloorCleared = false;
             if (level.LevelIndex == 0)
             {
