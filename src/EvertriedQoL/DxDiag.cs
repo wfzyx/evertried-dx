@@ -30,6 +30,13 @@ namespace EvertriedQoL
             instance = go.AddComponent<DxHost>();
         }
 
+        /// <summary>Runs a helper coroutine on the persistent host object.</summary>
+        internal static void Run(System.Collections.IEnumerator routine)
+        {
+            EnsureCreated();
+            instance.StartCoroutine(routine);
+        }
+
         private void Update()
         {
             DxSteam.Tick();

@@ -207,7 +207,9 @@ namespace EvertriedQoL
             // The game picked its axis names before a pad was active; pick them again now that one is.
             try
             {
-                InputHandler handler = AutomatedSingleton<InputHandler>.Instance;
+                // Not AutomatedSingleton<InputHandler>.Instance: before the game has made its handler (boot splash)
+                // that getter creates an empty one, which throws on every frame until the scene changes.
+                InputHandler handler = UnityEngine.Object.FindObjectOfType<InputHandler>();
                 if (handler != null)
                 {
                     handler.OnControllerModeChange(ScriptableSingleton<InputSettings>.Instance.ControllerType);

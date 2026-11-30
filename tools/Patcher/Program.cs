@@ -612,6 +612,70 @@ MethodDefinition meditateTrance = module.GetType("PlayerCombat").Methods.Single(
     Console.WriteLine("Zone intro skip guard installed");
 }
 
+// --- Freeze fixes for crashes seen in Player.log (see DxGuard).
+{
+    // Electric hazard pushed by its own link while moving: ignore damage during its own MoveToTile.
+    TypeDefinition electric = module.GetType("Hazard_Electric");
+    MethodDefinition electricDamage = electric.Methods.Single(m => m.Name == "ApplyDamage" && m.Parameters.Count == 4);
+    electricDamage.Body.SimplifyMacros();
+    {
+        ILProcessor il = electricDamage.Body.GetILProcessor();
+        Instruction first = electricDamage.Body.Instructions[0];
+        il.InsertBefore(first, Instruction.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(first, Instruction.Create(OpCodes.Call, Hook("DxGuard", "ElectricIgnoresDamage")));
+        il.InsertBefore(first, Instruction.Create(OpCodes.Brfalse, first));
+        il.InsertBefore(first, Instruction.Create(OpCodes.Ldc_I4_0));
+        il.InsertBefore(first, Instruction.Create(OpCodes.Ret));
+    }
+    electricDamage.Body.OptimizeMacros();
+    MethodDefinition electricMove = electric.Methods.Single(m => m.Name == "MoveToTile" && m.Parameters.Count == 2);
+    InsertBeforeEveryRet(electricMove, () => new[] { Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Call, Hook("DxGuard", "ElectricMoveEnd")) });
+    InsertPrologue(electricMove, Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Call, Hook("DxGuard", "ElectricMoveBegin")));
+    electricMove.Body.OptimizeMacros();
+
+    // Defective enemy pooled while a tile still points at it: free those tiles first.
+    MethodDefinition trim = Find("TurnHandler", "TrimDefectiveEnemies", 0);
+    int stores = 0;
+    foreach (Instruction ins in trim.Body.Instructions)
+    {
+        if ((ins.OpCode == OpCodes.Call || ins.OpCode == OpCodes.Callvirt) && ins.Operand is MethodReference mr
+            && mr.DeclaringType.FullName == "PoolHandler" && mr.Name == "StoreObject" && mr.Parameters.Count == 1)
+        {
+            ins.OpCode = OpCodes.Call;
+            ins.Operand = Hook("DxGuard", "StoreDefective");
+            stores++;
+        }
+    }
+    if (stores != 1)
+    {
+        throw new InvalidOperationException("TrimDefectiveEnemies StoreObject calls found: " + stores + " (expected 1)");
+    }
+
+    // Projectiles indexing by direction: skip alignment for a direction that is not one of the four.
+    foreach (string projectile in new[] { "BallistaArrow", "IceProjectile" })
+    {
+        MethodDefinition align = Find(projectile, "AlignWithDirection", 1);
+        align.Body.SimplifyMacros();
+        ILProcessor il = align.Body.GetILProcessor();
+        Instruction first = align.Body.Instructions[0];
+        il.InsertBefore(first, Instruction.Create(OpCodes.Ldarg_1));
+        il.InsertBefore(first, Instruction.Create(OpCodes.Call, Hook("DxGuard", "NotCardinal")));
+        il.InsertBefore(first, Instruction.Create(OpCodes.Brfalse, first));
+        il.InsertBefore(first, Instruction.Create(OpCodes.Ret));
+        align.Body.OptimizeMacros();
+    }
+    Console.WriteLine("Electric link, defective enemy and projectile direction guards installed");
+
+    // Player action bookkeeping for the coroutine safety net's recovery (DxGuard.CoroutineThrew).
+    InsertPrologue(Find("TurnHandler", "OnPlayerAction", 0), Instruction.Create(OpCodes.Call, Hook("DxGuard", "PlayerActionStarted")));
+    InsertPrologue(Find("TurnHandler", "OnPlayerActionEnd", 0), Instruction.Create(OpCodes.Call, Hook("DxGuard", "PlayerActionEnded")));
+    InsertPrologue(Find("TurnHandler", "OnLevelReestart", 0), Instruction.Create(OpCodes.Call, Hook("DxGuard", "PlayerActionEnded")));
+    foreach (string name in new[] { "OnPlayerAction", "OnPlayerActionEnd", "OnLevelReestart" })
+    {
+        Find("TurnHandler", name, 0).Body.OptimizeMacros();
+    }
+}
+
 TypeDefinition settingsPanel = module.GetType("SettingsPanel");
 FieldDefinition Field(string name) => settingsPanel.Fields.Single(f => f.Name == name);
 MethodDefinition panelStart = settingsPanel.Methods.Single(m => m.Name == "Start" && m.Parameters.Count == 0);
@@ -629,6 +693,63 @@ InsertBeforeEveryRet(panelElements, () => new[] { Instruction.Create(OpCodes.Cal
 MethodDefinition panelToggle = settingsPanel.Methods.Single(m => m.Name == "Toggle" && m.Parameters.Count == 1);
 InsertPrologue(panelToggle, Instruction.Create(OpCodes.Call, Hook("DxSettings", "Refresh")));
 Console.WriteLine("Switch inversion guard, one-shot Ascend and Disable Focus Timer hooks installed");
+
+// --- Freeze safety net (see DxGuard): every coroutine MoveNext becomes
+// `try { return MoveNext_DxBody(); } catch (Exception e) { DxGuard.CoroutineThrew(e, this); return false; }`.
+// Runs last so the hooks above patched the original bodies (now MoveNext_DxBody). Only Unity coroutines
+// (IEnumerator<object> state machines, not IEnumerable iterators, whose early end would change game data).
+{
+    MethodReference threw = Hook("DxGuard", "CoroutineThrew");
+    TypeReference exceptionType = threw.Parameters[0].ParameterType;
+    IEnumerable<TypeDefinition> All(IEnumerable<TypeDefinition> types) =>
+        types.SelectMany(t => new[] { t }.Concat(All(t.NestedTypes)));
+    List<TypeDefinition> machines = All(module.Types)
+        .Where(t => t.Interfaces.Any(i => i.InterfaceType.FullName == "System.Collections.Generic.IEnumerator`1<System.Object>")
+            && !t.Interfaces.Any(i => i.InterfaceType.FullName == "System.Collections.IEnumerable"))
+        .ToList();
+    foreach (TypeDefinition machine in machines)
+    {
+        MethodDefinition body = machine.Methods.Single(m => m.Name == "MoveNext" && m.Parameters.Count == 0 && m.HasBody);
+        MethodDefinition wrapper = new MethodDefinition("MoveNext", body.Attributes, module.TypeSystem.Boolean);
+        foreach (MethodReference over in body.Overrides)
+        {
+            wrapper.Overrides.Add(over);
+        }
+        body.Overrides.Clear();
+        body.Name = "MoveNext_DxBody";
+        body.Attributes = MethodAttributes.Private | MethodAttributes.HideBySig;
+        machine.Methods.Add(wrapper);
+
+        VariableDefinition result = new VariableDefinition(module.TypeSystem.Boolean);
+        wrapper.Body.Variables.Add(result);
+        wrapper.Body.InitLocals = true;
+        ILProcessor il = wrapper.Body.GetILProcessor();
+        Instruction end = Instruction.Create(OpCodes.Ldloc, result);
+        Instruction tryStart = Instruction.Create(OpCodes.Ldarg_0);
+        Instruction handlerStart = Instruction.Create(OpCodes.Ldarg_0); // stack: exception, this
+        il.Append(tryStart);
+        il.Append(Instruction.Create(OpCodes.Call, body));
+        il.Append(Instruction.Create(OpCodes.Stloc, result));
+        il.Append(Instruction.Create(OpCodes.Leave, end));
+        il.Append(handlerStart);
+        il.Append(Instruction.Create(OpCodes.Call, threw));
+        il.Append(Instruction.Create(OpCodes.Ldc_I4_0));
+        il.Append(Instruction.Create(OpCodes.Stloc, result));
+        il.Append(Instruction.Create(OpCodes.Leave, end));
+        il.Append(end);
+        il.Append(Instruction.Create(OpCodes.Ret));
+        wrapper.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Catch)
+        {
+            TryStart = tryStart,
+            TryEnd = handlerStart,
+            HandlerStart = handlerStart,
+            HandlerEnd = end,
+            CatchType = exceptionType,
+        });
+        wrapper.Body.OptimizeMacros();
+    }
+    Console.WriteLine("Coroutine safety net: " + machines.Count + " coroutines");
+}
 
 foreach (MethodDefinition m in new[] { endLevel, startLevel, splashStart, getText, gameDataLoad, gameDataDefaults, timerMultiplier, panelStart, panelElements, panelToggle, mainMenuStart, pixelStart, splashDispose, markMethod, reassignSpot, clearCells, addSlot }.Concat(tree.Methods.Where(x => x.HasBody)))
 {

@@ -87,6 +87,18 @@ helper uses still exists in the stripped assemblies, and always patches a fresh 
   twice) inside that delay ended the sequence first, the animation then played anyway and its end event was
   ignored, so the art covered the game for the rest of the session while play went on under it. `DxCutscene`
   drops the delayed start once the sequence has ended and logs it to `Player.log`.
+- **No freeze after a crash** - a turn is a chain of coroutines, and Unity never resumes a coroutine waiting on one
+  that threw, so any exception mid-turn locked the game for good. Every game coroutine (286) is wrapped: an
+  exception ends it as if it had finished and is logged (`[EvertriedQoL] Coroutine ... threw`). If a player action
+  (attack, move, skill) was open and nothing ends it within 5 s, `DxGuard` raises `OnPlayerActionEnd` so the enemies
+  take their turn (`The player action never ended ...`). Test: create `/tmp/evertried-dx-throw`; the next player
+  attack throws inside its animation and the run must carry on.
+- **Crash fixes from Player.log** (`DxGuard`) - an electric pylon pushed along its own link was hit by the link's
+  new cell on the tile it was leaving, pushed again, and so on until a stack overflow (every turn it stood there);
+  damage during its own move is ignored. An enemy the game removes as "defective" (a Dasher blocked mid-dash)
+  stayed on the tile it was dashing to, and attacking that tile froze the run; its tiles are freed first.
+  Ballista and ice projectiles with a non-cardinal direction threw on an array index of -1; alignment is skipped.
+  `DxPad` no longer creates an empty `InputHandler` at boot (1000 exceptions during the splash).
 - **New skill slot cue** - the Windows build animates a freshly gained slot with a new outline shader/material
   that the Linux data lacks; `DxSlot` blinks the slot's outline instead.
 - **Glyph set is only glyphs** - `InputHandler.PromptSwitchInversion` (which swapped A/B and X/Y for the Switch
