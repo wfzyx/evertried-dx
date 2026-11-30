@@ -106,6 +106,13 @@ helper uses still exists in the stripped assemblies, and always patches a fresh 
   writes `PlayerProfile` straight to PlayerPrefs, so a frozen or killed game loses at most the current floor.
   Test: create `/tmp/evertried-dx-xp`; each floor start adds 1 Bomb xp, which must show in `prefs` at once and
   survive game over, the main menu and `kill -9`.
+- **Battery always applies** (`DxBattery`) - Battery makes 1 random skill (cost 2+) cost 1 less from Focus Lv 5,
+  and every skill from Focus Lv 10 (Generator); the slot is re-picked each floor. The game asked for the slot before
+  Battery was in the modifier list (and not at all when Battery replaced another modifier), so a new Battery did
+  nothing until the next floor or Focus tier change; it now applies at once. A skill swapped in or out no longer
+  moves the discount blindly: the pick is kept if its skill still qualifies, otherwise re-picked. Test: create
+  `/tmp/evertried-dx-battery` (add `/tmp/evertried-dx-battery-off` to see the game's own behaviour); floor 1 logs
+  each step.
 - **New skill slot cue** - the Windows build animates a freshly gained slot with a new outline shader/material
   that the Linux data lacks; `DxSlot` blinks the slot's outline instead.
 - **Glyph set is only glyphs** - `InputHandler.PromptSwitchInversion` (which swapped A/B and X/Y for the Switch

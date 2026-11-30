@@ -666,6 +666,18 @@ MethodDefinition meditateTrance = module.GetType("PlayerCombat").Methods.Single(
     }
     Console.WriteLine("Electric link, defective enemy and projectile direction guards installed");
 
+    // Battery: recompute its slots when Battery is gained or a skill changes (see DxBattery).
+    foreach (MethodDefinition m in new[] { Find("PlayerStatus", "AddModifier", 1), Find("PlayerStatus", "SetModifier", 2) })
+    {
+        InsertBeforeEveryRet(m, () => new[] { Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Call, Hook("DxBattery", "ModifierChanged")) });
+        InsertPrologue(m, Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Call, Hook("DxBattery", "ModifierChanging")));
+        m.Body.OptimizeMacros();
+    }
+    MethodDefinition setSkill = Find("PlayerCombat", "SetSkill", 2);
+    InsertBeforeEveryRet(setSkill, () => new[] { Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ldarg_1), Instruction.Create(OpCodes.Call, Hook("DxBattery", "SkillChanged")) });
+    setSkill.Body.OptimizeMacros();
+    Console.WriteLine("Battery hooks installed");
+
     // Player action bookkeeping for the coroutine safety net's recovery (DxGuard.CoroutineThrew).
     InsertPrologue(Find("TurnHandler", "OnPlayerAction", 0), Instruction.Create(OpCodes.Call, Hook("DxGuard", "PlayerActionStarted")));
     InsertPrologue(Find("TurnHandler", "OnPlayerActionEnd", 0), Instruction.Create(OpCodes.Call, Hook("DxGuard", "PlayerActionEnded")));

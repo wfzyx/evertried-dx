@@ -84,6 +84,7 @@ namespace EvertriedQoL
         public static void OnAfterLevelStart(LevelManager level)
         {
             DxSave.Checkpoint();
+            DxBattery.TestStep(level);
             currentFloorCleared = false;
             if (level.LevelIndex == 0)
             {
